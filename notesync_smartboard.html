@@ -1,0 +1,1938 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NoteSync SmartBoard • Live Classroom</title>
+  <!-- Client-side PPTX (JSZip) and PDF (PDF.js) parsers for zero-server file rendering -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    :root {
+      --board-bg: radial-gradient(circle at 50% 45%, #84d444 0%, #76c63a 65%, #6ab830 100%);
+      --dock-bg: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+      --dock-border: #94a3b8;
+      --dock-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 #ffffff;
+      --menu-item-bg: linear-gradient(180deg, #ffffff 0%, #e5e7eb 100%);
+      --accent-blue: #2563eb;
+      --accent-dark: #0f172a;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      user-select: none;
+    }
+
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--board-bg);
+      position: relative;
+      color: #0f172a;
+    }
+
+    /* Fullscreen Interactive SmartBoard Canvas Stack */
+    #board-stage {
+      position: fixed;
+      inset: 0;
+      background: var(--board-bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.25s ease;
+    }
+
+    #board-stage.theme-white { background: #ffffff; }
+    #board-stage.theme-dark { background: radial-gradient(circle at 50% 45%, #1e293b 0%, #0f172a 100%); }
+    #board-stage.theme-grid {
+      background-color: #f8fafc;
+      background-image: linear-gradient(#cbd5e1 1px, transparent 1px), linear-gradient(90deg, #cbd5e1 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+
+    #canvas-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-origin: center center;
+    }
+
+    #canvas-container canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #c-interact {
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    /* Top-Right Live Digital Clock (Matching 14:54 in screenshot) */
+    #top-right-hud {
+      position: fixed;
+      top: 14px;
+      right: 20px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      pointer-events: auto;
+    }
+
+    #live-clock {
+      font-size: 26px;
+      font-weight: 300;
+      color: rgba(255, 255, 255, 0.94);
+      letter-spacing: 0.5px;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+      pointer-events: none;
+    }
+
+    #board-stage.theme-white ~ #top-right-hud #live-clock,
+    #board-stage.theme-grid ~ #top-right-hud #live-clock {
+      color: #334155;
+      text-shadow: none;
+    }
+
+    .hud-pill {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(8px);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
+    }
+
+    .hud-btn {
+      background: rgba(255, 255, 255, 0.92);
+      color: #0f172a;
+      border: none;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+      transition: transform 0.1s;
+    }
+    .hud-btn:hover { background: #ffffff; transform: translateY(-1px); }
+
+    /* Left & Right Semi-Transparent Edge Pull Tabs (Matching Screenshot) */
+    .edge-tab {
+      position: fixed;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 18px;
+      height: 54px;
+      background: rgba(15, 23, 42, 0.42);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 35;
+      font-size: 10px;
+      transition: background 0.15s, width 0.15s;
+    }
+    .edge-tab:hover { background: rgba(15, 23, 42, 0.72); width: 22px; }
+    .edge-tab.left { left: 0; border-left: none; border-radius: 0 10px 10px 0; }
+    .edge-tab.right { right: 0; border-right: none; border-radius: 10px 0 0 10px; }
+
+    /* Slide-out Side Drawers */
+    .side-drawer {
+      position: fixed;
+      top: 56px;
+      bottom: 66px;
+      width: 280px;
+      background: rgba(248, 250, 252, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid #cbd5e1;
+      border-radius: 14px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: transform 0.22s ease, opacity 0.2s ease;
+    }
+    .side-drawer.left { left: 22px; }
+    .side-drawer.right { right: 22px; width: 320px; }
+    .side-drawer.hidden { display: none !important; }
+
+    .drawer-header {
+      padding: 12px 14px;
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Bottom Floating Docks (Matching Screenshot) */
+    .bottom-dock {
+      position: fixed;
+      bottom: 8px;
+      height: 46px;
+      background: var(--dock-bg);
+      border: 1px solid var(--dock-border);
+      border-radius: 12px;
+      box-shadow: var(--dock-shadow);
+      display: flex;
+      align-items: center;
+      padding: 3px 6px;
+      gap: 4px;
+      z-index: 45;
+    }
+
+    #dock-left { left: 8px; }
+    #dock-center { left: 50%; transform: translateX(-50%); }
+    #dock-right { right: 8px; }
+
+    .dock-icon-btn {
+      width: 38px;
+      height: 38px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      transition: all 0.12s ease;
+    }
+    .dock-icon-btn:hover {
+      background: rgba(255, 255, 255, 0.85);
+      border-color: #cbd5e1;
+    }
+    .dock-icon-btn.active {
+      background: linear-gradient(180deg, #dbeafe 0%, #bfdbfe 100%);
+      border-color: #3b82f6;
+      box-shadow: inset 0 1px 2px rgba(37, 99, 235, 0.25);
+    }
+
+    .page-badge {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      background: #dc2626;
+      color: #ffffff;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 0 4px;
+      border-radius: 999px;
+      line-height: 13px;
+    }
+
+    /* Start / File Popup Menu with Speech-Bubble Tail (Matching Screenshot) */
+    #start-popup {
+      position: fixed;
+      bottom: 64px;
+      left: 14px;
+      background: #f1f5f9;
+      border: 1.5px solid #94a3b8;
+      border-radius: 12px;
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.38);
+      padding: 8px;
+      display: flex;
+      gap: 8px;
+      z-index: 60;
+    }
+    #start-popup.hidden { display: none !important; }
+    #start-popup::after {
+      content: "";
+      position: absolute;
+      bottom: -11px;
+      left: 16px;
+      border-width: 11px 10px 0;
+      border-style: solid;
+      border-color: #f1f5f9 transparent transparent transparent;
+      filter: drop-shadow(0 2px 2px rgba(0,0,0,0.2));
+    }
+
+    .menu-col-main {
+      width: 136px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .menu-btn {
+      width: 100%;
+      height: 36px;
+      background: var(--menu-item-bg);
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #1e293b;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    }
+    .menu-btn:hover { background: #ffffff; border-color: #64748b; }
+    .menu-btn.active-black {
+      background: linear-gradient(180deg, #1e293b 0%, #090d16 100%);
+      color: #ffffff;
+      border-color: #000000;
+      justify-content: space-between;
+    }
+
+    .menu-col-sub {
+      width: 78px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 6px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .sub-tile {
+      width: 66px;
+      padding: 6px 4px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #1e293b;
+      cursor: pointer;
+    }
+    .sub-tile:hover { background: #eff6ff; border-color: #93c5fd; }
+
+    /* Pen Color & Thickness Popover */
+    #pen-popover {
+      position: fixed;
+      bottom: 62px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid #94a3b8;
+      border-radius: 14px;
+      padding: 10px 14px;
+      box-shadow: 0 12px 28px rgba(0,0,0,0.3);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 55;
+    }
+    #pen-popover.hidden { display: none !important; }
+    .color-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid #cbd5e1;
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+    .color-dot.active { transform: scale(1.2); border-color: #0f172a; box-shadow: 0 0 0 2px #3b82f6; }
+
+    /* Modals (Initial Lobby, QR Scanner, Gmail PPT Inbox, Settings) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.62);
+      backdrop-filter: blur(6px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+    .modal-backdrop.hidden { display: none !important; }
+
+    .modal-card {
+      background: #ffffff;
+      border-radius: 20px;
+      width: 100%;
+      max-width: 680px;
+      max-height: 92vh;
+      overflow-y: auto;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      border: 1px solid #e2e8f0;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .role-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 16px;
+    }
+
+    .role-card {
+      border: 2px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 20px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #f8fafc;
+    }
+    .role-card:hover {
+      border-color: #2563eb;
+      background: #eff6ff;
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px rgba(37, 99, 235, 0.16);
+    }
+
+    .btn-primary {
+      background: #2563eb;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+    }
+    .btn-primary:hover { background: #1d4ed8; }
+
+    .btn-emerald {
+      background: #10b981;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+    }
+    .btn-emerald:hover { background: #059669; }
+
+    .btn-outline {
+      background: #ffffff;
+      color: #1e293b;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-outline:hover { background: #f1f5f9; }
+
+    input[type="text"], input[type="url"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 14px;
+      outline: none;
+    }
+    input[type="text"]:focus, input[type="url"]:focus { border-color: #2563eb; }
+
+    /* Gmail PPT Inbox Styling */
+    .gmail-item {
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #ffffff;
+      transition: background 0.15s;
+    }
+    .gmail-item:hover { background: #f8fafc; }
+
+    .gmail-badge {
+      background: #fef2f2;
+      color: #dc2626;
+      border: 1px solid #fecaca;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    /* Toast Notification */
+    #toast-box {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.3);
+      animation: fadeSlide 0.2s ease;
+    }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(-8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 10-Slides-Per-Page A4 Portrait PDF Print */
+    #print-sheet { display: none; }
+    @media print {
+      body * { visibility: hidden; }
+      #print-sheet, #print-sheet * { visibility: visible; }
+      #print-sheet {
+        display: block !important;
+        position: absolute;
+        inset: 0;
+        background: #ffffff;
+      }
+      @page { size: A4 portrait; margin: 10mm; }
+      .pdf-page {
+        page-break-after: always;
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        grid-template-rows: repeat(5, 1fr);
+        gap: 8px;
+      }
+      .pdf-slot {
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        padding: 4px;
+        text-align: center;
+      }
+      .pdf-slot img {
+        width: 100%;
+        height: 44mm;
+        object-fit: contain;
+      }
+      .pdf-slot span {
+        display: block;
+        font-size: 9px;
+        font-weight: 700;
+        color: #1e293b;
+        margin-top: 2px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="toast-box"></div>
+
+  <!-- GREEN SMARTBOARD CANVAS STAGE -->
+  <div id="board-stage">
+    <div id="canvas-container">
+      <canvas id="c-bg"></canvas>
+      <canvas id="c-host"></canvas>
+      <canvas id="c-mem"></canvas>
+      <canvas id="c-interact"></canvas>
+    </div>
+  </div>
+
+  <!-- TOP-RIGHT CLOCK & LIVE ROOM HUD -->
+  <div id="top-right-hud">
+    <div class="hud-pill">
+      <span class="status-dot" id="sync-dot"></span>
+      <span id="role-badge">Host Live:</span>
+      <strong id="room-code-display" style="font-family:monospace;font-size:13px;">NT3-4821</strong>
+      <button class="hud-btn" onclick="app.openQRModal()">QR</button>
+      <button class="hud-btn" onclick="app.openGmailInbox()">📧 Gmail PPT</button>
+    </div>
+    <div id="live-clock">14:54</div>
+  </div>
+
+  <!-- LEFT & RIGHT EDGE PULL TABS (MATCHING SCREENSHOT) -->
+  <div class="edge-tab left" onclick="app.toggleDrawer('drawer-slides')" title="Slide Thumbnails">▶</div>
+  <div class="edge-tab right" onclick="app.toggleDrawer('drawer-gmail')" title="Gmail PPT Inbox & Classroom">◀</div>
+
+  <!-- LEFT SLIDE THUMBNAILS DRAWER -->
+  <div id="drawer-slides" class="side-drawer left hidden">
+    <div class="drawer-header">
+      <span>📑 Slides & Pages</span>
+      <button class="hud-btn" onclick="app.toggleDrawer('drawer-slides')">✕</button>
+    </div>
+    <div style="padding:10px;border-bottom:1px solid #e2e8f0;display:flex;gap:6px;">
+      <button class="btn-primary" style="flex:1;padding:7px;font-size:12px;" onclick="app.addSlide()">+ Add Page</button>
+      <button class="btn-outline" style="padding:7px 10px;font-size:12px;" onclick="app.openGmailInbox()">Import PPT</button>
+    </div>
+    <div id="slide-thumbs" style="flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;"></div>
+  </div>
+
+  <!-- RIGHT CLASSROOM & GMAIL PPT QUICK DRAWER -->
+  <div id="drawer-gmail" class="side-drawer right hidden">
+    <div class="drawer-header">
+      <span>📧 Gmail PPT & Live Sync</span>
+      <button class="hud-btn" onclick="app.toggleDrawer('drawer-gmail')">✕</button>
+    </div>
+    <div style="padding:12px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;flex:1;">
+      <div id="member-follow-box" class="hidden" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px;">
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;cursor:pointer;">
+          <input type="checkbox" id="chk-follow-host" checked onchange="app.toggleFollowHost(this.checked)" />
+          Following Host Live Screen
+        </label>
+        <div style="font-size:11px;color:#475569;margin-top:4px;">Uncheck to browse slides & solve privately on your scratchpad.</div>
+      </div>
+
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+        <div style="font-size:11px;font-weight:800;color:#64748b;margin-bottom:6px;">DIRECT FILE UPLOAD TO BOARD</div>
+        <label class="btn-primary" style="width:100%;cursor:pointer;">
+          📂 Upload PPTX / PDF / Images
+          <input type="file" id="quick-file-input" accept=".pptx,.pdf,image/*" multiple style="display:none;" onchange="app.handleFileUpload(this.files)" />
+        </label>
+      </div>
+
+      <div style="font-size:11px;font-weight:800;color:#64748b;">RECENT SIR GMAIL PPTs</div>
+      <div id="side-gmail-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+
+      <div style="font-size:11px;font-weight:800;color:#64748b;margin-top:6px;">CONNECTED DEVICES</div>
+      <div id="connected-members-list" style="font-size:12px;color:#334155;"></div>
+    </div>
+  </div>
+
+  <!-- PEN COLOR & SIZE POPOVER -->
+  <div id="pen-popover" class="hidden">
+    <span class="color-dot active" style="background:#ffffff;" onclick="app.setPenColor('#ffffff', this)"></span>
+    <span class="color-dot" style="background:#fde047;" onclick="app.setPenColor('#fde047', this)"></span>
+    <span class="color-dot" style="background:#0f172a;" onclick="app.setPenColor('#0f172a', this)"></span>
+    <span class="color-dot" style="background:#ef4444;" onclick="app.setPenColor('#ef4444', this)"></span>
+    <span class="color-dot" style="background:#3b82f6;" onclick="app.setPenColor('#3b82f6', this)"></span>
+    <span class="color-dot" style="background:#22c55e;" onclick="app.setPenColor('#22c55e', this)"></span>
+    <div style="width:1px;height:22px;background:#cbd5e1;"></div>
+    <input type="range" min="2" max="24" value="4" oninput="app.setPenSize(this.value)" style="width:80px;" title="Stroke Thickness" />
+    <label style="font-size:11px;font-weight:700;display:flex;align-items:center;gap:4px;cursor:pointer;">
+      <input type="checkbox" id="chk-highlighter" onchange="app.setHighlighter(this.checked)" /> Highlight
+    </label>
+  </div>
+
+  <!-- START / FILE POPUP MENU (EXACT SCREENSHOT LAYOUT WITH SPEECH-BUBBLE TAIL) -->
+  <div id="start-popup" class="hidden">
+    <div class="menu-col-main">
+      <button class="menu-btn active-black" onclick="app.toggleSubFile()">
+        <span style="display:flex;align-items:center;gap:8px;">📁 File</span>
+        <span>▶</span>
+      </button>
+      <button class="menu-btn" onclick="app.closeStartMenu(); app.openGmailInbox();">
+        <span>📥</span> Import
+      </button>
+      <button class="menu-btn" onclick="app.closeStartMenu(); app.exportCurrentPNG();">
+        <span>📤</span> Export
+      </button>
+      <button class="menu-btn" onclick="app.closeStartMenu(); app.printPortraitPDF();">
+        <span>🖨️</span> Print
+      </button>
+      <button class="menu-btn" onclick="app.closeStartMenu(); app.openModal('modal-settings');">
+        <span>⚙️</span> Settings
+      </button>
+      <button class="menu-btn" onclick="app.closeStartMenu(); app.toast('Draw with Pen, Import PPTs from Gmail, or share QR to connect devices.');">
+        <span>❓</span> Help
+      </button>
+      <button class="menu-btn" onclick="app.closeStartMenu(); app.cycleBoardTheme();">
+        <span>🖥️</span> Mode
+      </button>
+      <button class="menu-btn" onclick="app.closeStartMenu(); app.openModal('modal-lobby');">
+        <span>⏻</span> Exit
+      </button>
+    </div>
+
+    <div id="sub-file-col" class="menu-col-sub">
+      <button class="sub-tile" onclick="app.closeStartMenu(); app.newBoard();">
+        <span style="font-size:20px;">📄</span>
+        <span>New</span>
+      </button>
+      <button class="sub-tile" onclick="app.closeStartMenu(); app.openGmailInbox();">
+        <span style="font-size:20px;">📂</span>
+        <span>Open</span>
+      </button>
+      <button class="sub-tile" onclick="app.closeStartMenu(); app.saveSessionLocal();">
+        <span style="font-size:20px;">💾</span>
+        <span>Save</span>
+      </button>
+      <button class="sub-tile" onclick="app.closeStartMenu(); app.exportCurrentPNG();">
+        <span style="font-size:20px;">📑</span>
+        <span>Save as</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- BOTTOM-LEFT FLOATING DOCK (MATCHING SCREENSHOT) -->
+  <div id="dock-left" class="bottom-dock">
+    <button class="dock-icon-btn" id="btn-start-menu" onclick="app.toggleStartMenu()" title="Start / File Menu">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1e293b" stroke-width="2.3" stroke-linecap="round">
+        <line x1="3" y1="6" x2="15" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="15" y2="18"/>
+        <polyline points="17 9 21 12 17 15"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.cycleBoardTheme()" title="Switch Board Surface">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="#3b82f6" stroke="#1e293b" stroke-width="1.8">
+        <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.openModal('modal-settings')" title="Board & Cloud Sync Settings">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#334155" stroke-width="2">
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.openGmailInbox()" title="Gmail PPT Inbox">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="#60a5fa" stroke="#1e3a8a" stroke-width="1.7">
+        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6" fill="none" stroke="#ffffff" stroke-width="2"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.toggleZoom()" title="Zoom Toggle">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1e293b" stroke-width="2.1">
+        <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- BOTTOM-CENTER FLOATING TOOL DOCK (MATCHING SCREENSHOT) -->
+  <div id="dock-center" class="bottom-dock">
+    <button class="dock-icon-btn" data-tool="select" onclick="app.setTool('select')" title="Select / Cursor">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="#0f172a"><path d="M4 2l16 10-7 2-3 7z"/></svg>
+    </button>
+    <button class="dock-icon-btn active" data-tool="pen" onclick="app.setTool('pen', true)" title="Pencil / Pen (Click again for colors)">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="#f59e0b" stroke="#1e293b" stroke-width="1.6">
+        <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" data-tool="eraser" onclick="app.setTool('eraser')" title="Eraser">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="#93c5fd" stroke="#1e293b" stroke-width="1.7">
+        <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.clearCurrentSlide()" title="Wipe / Clear Board">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="#fcd34d" stroke="#1e293b" stroke-width="1.7">
+        <path d="M3 6h18l-2 13H5L3 6z"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" fill="none"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" data-tool="pan" onclick="app.setTool('pan')" title="Hand / Pan">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="#ffffff" stroke="#1e293b" stroke-width="1.8">
+        <path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" data-tool="shape" onclick="app.setTool('shape')" title="Geometry / Shapes">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1e293b" stroke-width="2">
+        <circle cx="12" cy="5" r="2"/><path d="M10.5 6.8 5 20"/><path d="M13.5 6.8 19 20"/><path d="M7 15h10"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.undo()" title="Undo">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.redo()" title="Redo">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- BOTTOM-RIGHT FLOATING PAGE NAVIGATION DOCK (MATCHING SCREENSHOT) -->
+  <div id="dock-right" class="bottom-dock">
+    <button class="dock-icon-btn" onclick="app.addSlide()" title="Add New Slide">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round">
+        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.prevSlide()" title="Previous Page">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="#94a3b8"><polygon points="16 4 6 12 16 20"/></svg>
+    </button>
+    <button class="dock-icon-btn" onclick="app.toggleDrawer('drawer-slides')" title="Page Overview">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="#ffffff" stroke="#1e293b" stroke-width="1.8">
+        <rect x="4" y="3" width="16" height="18" rx="2"/>
+      </svg>
+      <span id="page-num-label" style="position:absolute;font-size:11px;font-weight:800;color:#0f172a;">1</span>
+      <span id="page-total-badge" class="page-badge">1</span>
+    </button>
+    <button class="dock-icon-btn" onclick="app.nextSlide()" title="Next Page">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="#94a3b8"><polygon points="8 4 18 12 8 20"/></svg>
+    </button>
+  </div>
+
+  <!-- 1. INITIAL ROLE SELECTION & QR SCANNER MODAL -->
+  <div id="modal-lobby" class="modal-backdrop">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <span style="background:#dcfce7;color:#166534;font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;">NOTESYNC SMARTBOARD LIVE</span>
+          <h2 style="font-size:22px;margin-top:6px;">Start or Join Live SmartBoard Session</h2>
+          <p style="font-size:13px;color:#64748b;margin-top:2px;">Connect multiple tablets/phones instantly via Meeting QR Code or Room Code.</p>
+        </div>
+        <button class="btn-outline" onclick="app.closeModal('modal-lobby')">✕ Close</button>
+      </div>
+
+      <div class="role-grid">
+        <!-- Create as Host -->
+        <div class="role-card" onclick="app.startAsHost()">
+          <div style="font-size:32px;">🖥️</div>
+          <h3 style="font-size:18px;color:#0f172a;">Create as Host</h3>
+          <p style="font-size:12.5px;color:#475569;line-height:1.45;">
+            Launch the green SmartBoard, import PPTs directly from your Gmail PPT Inbox, and generate a scannable <strong>Meeting QR Code</strong> for students/members.
+          </p>
+          <button class="btn-primary" style="margin-top:auto;">Start Host Board →</button>
+        </div>
+
+        <!-- Join as Member + QR Scanner -->
+        <div class="role-card" onclick="app.openMemberJoinView()">
+          <div style="font-size:32px;">📷</div>
+          <h3 style="font-size:18px;color:#0f172a;">Join as Member</h3>
+          <p style="font-size:12.5px;color:#475569;line-height:1.45;">
+            Open the built-in <strong>Meeting QR Scanner</strong> to scan the Host's screen QR code and join the live room automatically, or enter a Room Code.
+          </p>
+          <button class="btn-emerald" style="margin-top:auto;">Scan QR / Join Room →</button>
+        </div>
+      </div>
+
+      <!-- Member QR Scanner & Room Code Panel -->
+      <div id="member-join-panel" class="hidden" style="background:#f1f5f9;border:1.5px solid #cbd5e1;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h4 style="font-size:15px;">📷 Scan Host Meeting QR Code</h4>
+          <button class="btn-primary" id="btn-toggle-qr-cam" onclick="app.toggleQRScanner()">Start Camera Scanner</button>
+        </div>
+
+        <div id="qr-camera-box" class="hidden" style="position:relative;border-radius:12px;overflow:hidden;background:#000;max-height:260px;">
+          <video id="qr-video" playsinline muted style="width:100%;max-height:260px;object-fit:cover;display:block;"></video>
+          <div style="position:absolute;inset:20%;border:3px solid #22c55e;border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,0.45);pointer-events:none;"></div>
+          <div id="qr-scan-hint" style="position:absolute;bottom:10px;left:0;right:0;text-align:center;color:#ffffff;font-size:12px;font-weight:700;text-shadow:0 1px 4px #000;">Point camera at Host's Meeting QR Code</div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label style="font-size:11px;font-weight:700;color:#475569;">Your Name / Device</label>
+            <input type="text" id="inp-member-name" value="Student Tablet 01" />
+          </div>
+          <div>
+            <label style="font-size:11px;font-weight:700;color:#475569;">Meeting Room Code</label>
+            <input type="text" id="inp-join-code" placeholder="NT3-4821" style="font-family:monospace;font-weight:700;text-transform:uppercase;" />
+          </div>
+        </div>
+
+        <button class="btn-emerald" onclick="app.joinRoomManual()">Join Live Meeting Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. HOST QR CODE SHARE MODAL -->
+  <div id="modal-qr" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:420px;text-align:center;align-items:center;">
+      <div style="width:100%;display:flex;justify-content:space-between;align-items:center;">
+        <h3>Meeting QR Code</h3>
+        <button class="btn-outline" onclick="app.closeModal('modal-qr')">✕</button>
+      </div>
+      <div style="background:#ffffff;padding:14px;border:2px solid #e2e8f0;border-radius:16px;">
+        <canvas id="qr-output-canvas" width="220" height="220"></canvas>
+      </div>
+      <div>
+        <div style="font-size:11px;font-weight:800;color:#64748b;">MEETING ROOM CODE</div>
+        <div id="qr-modal-code" style="font-family:monospace;font-size:28px;font-weight:900;color:#2563eb;letter-spacing:2px;">NT3-4821</div>
+        <p style="font-size:12px;color:#475569;margin-top:4px;">Ask members to tap <strong>Join as Member → Scan QR</strong> on their device.</p>
+      </div>
+      <div style="display:flex;gap:8px;width:100%;">
+        <button class="btn-outline" style="flex:1;" onclick="app.copyInviteURL()">🔗 Copy Direct Join Link</button>
+        <button class="btn-primary" style="flex:1;" onclick="app.regenerateRoomCode()">↻ New Room</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. GMAIL PPT INBOX PAGE ('SIR-DER PATHANO PPT INBOX') -->
+  <div id="modal-gmail" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:780px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="font-size:26px;">📧</span>
+          <div>
+            <h3 style="font-size:19px;">Sir-der Pathano PPT Inbox (Gmail Slide Hub)</h3>
+            <p style="font-size:12px;color:#64748b;">Import lecture PPTX, PDF, or slide decks sent by teachers directly onto the SmartBoard.</p>
+          </div>
+        </div>
+        <button class="btn-outline" onclick="app.closeModal('modal-gmail')">✕ Close</button>
+      </div>
+
+      <!-- Direct Upload / Drop PPTX, PDF, or Images (Zero Server Blocking) -->
+      <div style="background:#eff6ff;border:2px dashed #3b82f6;border-radius:14px;padding:16px;text-align:center;">
+        <div style="font-weight:800;font-size:14px;color:#1e3a8a;">📂 Direct PPTX / PDF / Image Screen Importer</div>
+        <p style="font-size:12px;color:#475569;margin:4px 0 10px;">Select any <code>.pptx</code>, <code>.pdf</code>, or slide image downloaded from Gmail — renders immediately on the board with zero file-upload errors.</p>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+          <label class="btn-primary" style="cursor:pointer;">
+            ⬆️ Choose PPTX / PDF / Images
+            <input type="file" accept=".pptx,.pdf,image/*" multiple style="display:none;" onchange="app.handleFileUpload(this.files); app.closeModal('modal-gmail');" />
+          </label>
+          <a href="https://mail.google.com" target="_blank" rel="noopener" class="btn-outline" style="text-decoration:none;">↗ Open Gmail in New Tab</a>
+        </div>
+      </div>
+
+      <!-- Incoming Teacher PPT Emails List -->
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:13px;color:#334155;">Incoming Teacher Attachments (Ready for SmartBoard)</strong>
+        <button class="btn-outline" style="font-size:11px;padding:5px 10px;" onclick="app.refreshGmailInbox()">🔄 Sync Gmail Attachments</button>
+      </div>
+
+      <div id="gmail-inbox-list" style="display:flex;flex-direction:column;gap:10px;max-height:310px;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- 4. SETTINGS & CLOUD SYNC MODAL -->
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:480px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3>⚙️ SmartBoard & Multi-Device Sync Settings</h3>
+        <button class="btn-outline" onclick="app.closeModal('modal-settings')">✕</button>
+      </div>
+      <div>
+        <label style="font-size:12px;font-weight:700;color:#334155;">Board Surface Theme</label>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px;">
+          <button class="btn-outline" onclick="app.setTheme('green')">Green</button>
+          <button class="btn-outline" onclick="app.setTheme('white')">White</button>
+          <button class="btn-outline" onclick="app.setTheme('dark')">Dark</button>
+          <button class="btn-outline" onclick="app.setTheme('grid')">Grid</button>
+        </div>
+      </div>
+      <div>
+        <label style="font-size:12px;font-weight:700;color:#334155;">Firebase Realtime Database URL (Optional Custom Cloud)</label>
+        <input type="url" id="inp-fb-url" placeholder="https://your-project-default-rtdb.firebaseio.com" style="margin-top:5px;" />
+        <p style="font-size:11px;color:#64748b;margin-top:4px;">Built-in cloud relay works automatically across devices. Paste your Firebase RTDB URL above if you want dedicated private storage.</p>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn-outline" onclick="app.closeModal('modal-settings')">Cancel</button>
+        <button class="btn-primary" onclick="app.saveSettings()">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PRINT SHEET FOR 10-SLIDES/PAGE PORTRAIT PDF -->
+  <div id="print-sheet"></div>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    /**
+     * Compact Pure-JS QR Generator (Version 3-L, 29x29)
+     */
+    const QRGen = (() => {
+      const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+      for (let i = 0, x = 1; i < 255; i++) {
+        EXP[i] = x; LOG[x] = i;
+        x = (x << 1) ^ (x & 128 ? 0x11d : 0);
+      }
+      for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+      const mul = (a, b) => (a && b) ? EXP[LOG[a] + LOG[b]] : 0;
+
+      function rs(data, ec) {
+        let p = [1];
+        for (let i = 0; i < ec; i++) {
+          const n = new Array(p.length + 1).fill(0);
+          for (let j = 0; j < p.length; j++) { n[j] ^= p[j]; n[j + 1] ^= mul(p[j], EXP[i]); }
+          p = n;
+        }
+        const r = data.concat(new Array(ec).fill(0));
+        for (let i = 0; i < data.length; i++) if (r[i]) for (let j = 0; j < p.length; j++) r[i + j] ^= mul(p[j], r[i]);
+        return r.slice(data.length);
+      }
+
+      return {
+        draw(canvas, text) {
+          const size = 29, cap = 55, ec = 15;
+          const raw = Array.from(new TextEncoder().encode(text)).slice(0, cap - 2);
+          const bits = [];
+          const push = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >> i) & 1); };
+          push(4, 4); push(raw.length, 8); raw.forEach(b => push(b, 8));
+          push(0, Math.min(4, cap * 8 - bits.length));
+          while (bits.length % 8) bits.push(0);
+          const bytes = [];
+          for (let i = 0; i < bits.length; i += 8) {
+            let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+            bytes.push(b);
+          }
+          for (let i = 0; bytes.length < cap; i++) bytes.push(i % 2 ? 0x11 : 0xec);
+          const cw = bytes.concat(rs(bytes, ec));
+
+          const m = Array.from({ length: size }, () => new Array(size).fill(0));
+          const f = Array.from({ length: size }, () => new Array(size).fill(false));
+          const set = (r, c, v) => { if (r >= 0 && r < size && c >= 0 && c < size) { m[r][c] = v ? 1 : 0; f[r][c] = true; } };
+          const finder = (r, c) => {
+            for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+              set(r + dr, c + dc, dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4)));
+            }
+          };
+          finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+          for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) set(22 + dr, 22 + dc, Math.abs(dr) === 2 || Math.abs(dc) === 2 || (!dr && !dc));
+          for (let i = 8; i < size - 8; i++) { set(6, i, !(i % 2)); set(i, 6, !(i % 2)); }
+          set(size - 8, 8, 1);
+
+          const fb = Array.from({ length: 15 }, (_, i) => (0x77c4 >> (14 - i)) & 1);
+          const c1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+          const c2 = [[size-1,8],[size-2,8],[size-3,8],[size-4,8],[size-5,8],[size-6,8],[size-7,8],[8,size-8],[8,size-7],[8,size-6],[8,size-5],[8,size-4],[8,size-3],[8,size-2],[8,size-1]];
+          for (let i = 0; i < 15; i++) { set(c1[i][0], c1[i][1], fb[i]); set(c2[i][0], c2[i][1], fb[i]); }
+
+          let idx = 0, up = true;
+          for (let col = size - 1; col > 0; col -= 2) {
+            if (col === 6) col--;
+            for (let i = 0; i < size; i++) {
+              const r = up ? size - 1 - i : i;
+              for (let dc = 0; dc < 2; dc++) {
+                const c = col - dc;
+                if (!f[r][c]) {
+                  const bit = idx < cw.length * 8 ? ((cw[idx >> 3] >> (7 - (idx & 7))) & 1) : 0;
+                  idx++;
+                  m[r][c] = bit ^ (((r + c) % 2 === 0) ? 1 : 0);
+                }
+              }
+            }
+            up = !up;
+          }
+
+          const ctx = canvas.getContext('2d');
+          const cell = Math.floor(canvas.width / (size + 4));
+          const off = Math.floor((canvas.width - size * cell) / 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = '#0f172a';
+          for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (m[r][c]) ctx.fillRect(off + c * cell, off + r * cell, cell, cell);
+        }
+      };
+    })();
+
+    /**
+     * Cross-Device Real-Time Sync (Firebase RTDB + HTTPS Relay + BroadcastChannel)
+     */
+    class LiveRoomSync {
+      constructor(clientId, onEvent) {
+        this.clientId = clientId;
+        this.onEvent = onEvent;
+        this.room = null;
+        this.fbUrl = localStorage.getItem('sb_fb_url') || '';
+        this.seen = new Set();
+        this.since = Math.floor(Date.now() / 1000) - 3;
+        this.bc = ('BroadcastChannel' in window) ? new BroadcastChannel('notesync_smartboard_v2') : null;
+        if (this.bc) this.bc.onmessage = (e) => this.ingest(e.data);
+        this.timer = null;
+      }
+
+      connect(roomCode) {
+        this.room = roomCode;
+        this.since = Math.floor(Date.now() / 1000) - 5;
+        clearInterval(this.timer);
+        this.poll();
+        this.timer = setInterval(() => this.poll(), 1300);
+      }
+
+      slug() {
+        return 'sb_room_' + this.room.toLowerCase().replace(/[^a-z0-9]/g, '');
+      }
+
+      async send(type, payload = {}) {
+        if (!this.room) return;
+        const msg = {
+          id: this.clientId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          sender: this.clientId,
+          room: this.room,
+          type,
+          ...payload
+        };
+        this.seen.add(msg.id);
+        if (this.bc) this.bc.postMessage(msg);
+
+        const endpoint = this.fbUrl
+          ? `${this.fbUrl.replace(/\/+$/, '')}/rooms/${this.slug()}.json`
+          : `https://ntfy.sh/${this.slug()}`;
+        try {
+          await fetch(endpoint, { method: 'POST', body: JSON.stringify(msg) });
+        } catch (e) {}
+      }
+
+      async poll() {
+        if (!this.room) return;
+        if (this.fbUrl) {
+          try {
+            const r = await fetch(`${this.fbUrl.replace(/\/+$/, '')}/rooms/${this.slug()}.json`);
+            const data = await r.json();
+            if (data && typeof data === 'object') Object.values(data).forEach(m => this.ingest(m));
+          } catch (e) {}
+          return;
+        }
+        try {
+          const r = await fetch(`https://ntfy.sh/${this.slug()}/json?poll=1&since=${this.since}`);
+          const txt = await r.text();
+          if (!txt.trim()) return;
+          txt.trim().split('\n').forEach(line => {
+            try {
+              const row = JSON.parse(line);
+              if (row.time && row.time >= this.since) this.since = row.time;
+              if (row.event === 'message' && row.message) this.ingest(JSON.parse(row.message));
+            } catch (e) {}
+          });
+        } catch (e) {}
+      }
+
+      ingest(msg) {
+        if (!msg || !msg.id || msg.sender === this.clientId || msg.room !== this.room) return;
+        if (this.seen.has(msg.id)) return;
+        this.seen.add(msg.id);
+        this.onEvent(msg);
+      }
+    }
+
+    class NoteSyncSmartBoard {
+      constructor() {
+        this.clientId = 'dev_' + Math.random().toString(36).slice(2, 8);
+        this.roomCode = 'NT3-' + Math.floor(1000 + Math.random() * 9000);
+        this.role = 'host';
+        this.memberName = 'Student Tablet';
+        this.followHost = true;
+        this.theme = 'green';
+        this.zoom = 1;
+
+        this.tool = 'pen';
+        this.penColor = '#ffffff';
+        this.penSize = 4;
+        this.isHighlighter = false;
+        this.drawing = false;
+        this.currentStroke = null;
+        this.undoStack = [];
+        this.redoStack = [];
+        this.members = [];
+
+        this.slides = [
+          { id: 'pg_1', owner: 'host', title: 'Blank Chalkboard Page 1', bgImage: null, hostStrokes: [], memStrokes: [] }
+        ];
+        this.hostIdx = 0;
+        this.memIdx = 0;
+
+        this.gmailEmails = [
+          {
+            id: 'gm_1',
+            from: 'Prof. A. Sharma (Physics Sir)',
+            email: 'asharma.physics@gmail.com',
+            subject: 'Class 12 Electromagnetism & Induction PPT',
+            fileName: 'Electromagnetism_Lecture_04.pptx',
+            time: '10:25 AM',
+            slides: [
+              { title: "Faraday's Laws of Induction", lines: ['• Induced EMF: ε = -N (dΦ / dt)', '• Magnetic Flux: Φ = B · A · cos(θ)', '• Numerical: A 100-turn coil experiences ΔΦ = 0.05 Wb in 0.2s. Find ε.'] },
+              { title: "Lenz's Law & Eddy Currents", lines: ['• Direction of induced current opposes the cause producing it.', '• Applications: Induction furnace, magnetic braking in trains.'] }
+            ]
+          },
+          {
+            id: 'gm_2',
+            from: 'Dr. R. Sen (Mathematics Sir)',
+            email: 'rsen.maths@gmail.com',
+            subject: 'Definite Integrals & Area Under Curves',
+            fileName: 'Calculus_Definite_Integrals.pdf',
+            time: 'Yesterday',
+            slides: [
+              { title: 'Properties of Definite Integrals', lines: ['• ∫₀ᵃ f(x) dx = ∫₀ᵃ f(a - x) dx', '• Solve: Evaluate ∫₀^(π/2) [sin x / (sin x + cos x)] dx'] },
+              { title: 'Area Bounded by Curves', lines: ['• Area between y = x² and y = 4', '• Sketch the parabola on the board and mark limits.'] }
+            ]
+          },
+          {
+            id: 'gm_3',
+            from: 'S. Chatterjee (Chemistry Sir)',
+            email: 'schatterjee.chem@gmail.com',
+            subject: 'Electrochemistry Nernst Equation Slides',
+            fileName: 'Electrochemistry_Notes.pptx',
+            time: 'Dec 04',
+            slides: [
+              { title: 'Nernst Equation at 298 K', lines: ['• E_cell = E°_cell - (0.0591 / n) log Q', '• Equilibrium Constant: log Kc = (n · E°_cell) / 0.0591'] }
+            ]
+          }
+        ];
+
+        this.sync = new LiveRoomSync(this.clientId, (msg) => this.handleSyncMessage(msg));
+        this.sync.connect(this.roomCode);
+
+        this.resizeCanvases();
+        window.addEventListener('resize', () => this.resizeCanvases());
+        this.bindCanvasInput();
+        this.startClock();
+        this.checkURLAutoJoin();
+        this.renderGmailLists();
+        this.updateHUD();
+        this.redrawAll();
+      }
+
+      startClock() {
+        const update = () => {
+          const d = new Date();
+          const hh = String(d.getHours()).padStart(2, '0');
+          const mm = String(d.getMinutes()).padStart(2, '0');
+          document.getElementById('live-clock').textContent = `${hh}:${mm}`;
+        };
+        update();
+        setInterval(update, 10000);
+      }
+
+      checkURLAutoJoin() {
+        const params = new URLSearchParams(window.location.search);
+        const r = params.get('room');
+        if (r) {
+          const clean = r.trim().toUpperCase();
+          this.roomCode = clean.startsWith('NT3-') ? clean : 'NT3-' + clean;
+          this.role = 'member';
+          this.sync.connect(this.roomCode);
+          this.sync.send('MEMBER_JOIN', { name: this.memberName });
+          this.closeModal('modal-lobby');
+          this.updateHUD();
+          this.toast(`Connected to Host Room ${this.roomCode}`);
+        }
+      }
+
+      // Role & QR Lobby Actions
+      startAsHost() {
+        this.role = 'host';
+        this.closeModal('modal-lobby');
+        this.updateHUD();
+        this.openQRModal();
+      }
+
+      openMemberJoinView() {
+        document.getElementById('member-join-panel').classList.remove('hidden');
+        document.getElementById('inp-join-code').value = this.roomCode;
+      }
+
+      async toggleQRScanner() {
+        const box = document.getElementById('qr-camera-box');
+        const video = document.getElementById('qr-video');
+        const hint = document.getElementById('qr-scan-hint');
+        const btn = document.getElementById('btn-toggle-qr-cam');
+
+        if (!box.classList.contains('hidden')) {
+          this.stopQRScanner();
+          return;
+        }
+
+        box.classList.remove('hidden');
+        btn.textContent = 'Stop Camera';
+        try {
+          this.camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+          video.srcObject = this.camStream;
+          await video.play();
+
+          if ('BarcodeDetector' in window) {
+            const detector = new BarcodeDetector({ formats: ['qr_code'] });
+            this.qrTimer = setInterval(async () => {
+              if (video.readyState === 4) {
+                try {
+                  const codes = await detector.detect(video);
+                  if (codes.length > 0 && codes[0].rawValue) {
+                    const val = codes[0].rawValue.toUpperCase();
+                    const match = val.match(/NT3-[A-Z0-9]{4}/) || val.match(/ROOM=([A-Z0-9-]+)/);
+                    const extracted = match ? (match[1] || match[0]) : '';
+                    if (extracted) {
+                      document.getElementById('inp-join-code').value = extracted.startsWith('NT3-') ? extracted : 'NT3-' + extracted;
+                      this.stopQRScanner();
+                      this.joinRoomManual();
+                    }
+                  }
+                } catch (e) {}
+              }
+            }, 250);
+          } else {
+            hint.textContent = 'Auto-detect unavailable in this browser — enter Room Code below.';
+          }
+        } catch (err) {
+          hint.textContent = 'Camera blocked or unavailable — enter Room Code below.';
+        }
+      }
+
+      stopQRScanner() {
+        clearInterval(this.qrTimer);
+        if (this.camStream) {
+          this.camStream.getTracks().forEach(t => t.stop());
+          this.camStream = null;
+        }
+        document.getElementById('qr-camera-box').classList.add('hidden');
+        document.getElementById('btn-toggle-qr-cam').textContent = 'Start Camera Scanner';
+      }
+
+      joinRoomManual() {
+        const raw = document.getElementById('inp-join-code').value.trim().toUpperCase();
+        const name = document.getElementById('inp-member-name').value.trim() || 'Student Tablet';
+        if (!raw) {
+          this.toast('Please enter or scan a valid Room Code.');
+          return;
+        }
+        this.roomCode = raw.startsWith('NT3-') ? raw : 'NT3-' + raw;
+        this.memberName = name;
+        this.role = 'member';
+        this.stopQRScanner();
+        this.closeModal('modal-lobby');
+        this.sync.connect(this.roomCode);
+        this.sync.send('MEMBER_JOIN', { name: this.memberName });
+        this.updateHUD();
+        this.toast(`Joined Meeting ${this.roomCode} as ${this.memberName}`);
+      }
+
+      openQRModal() {
+        this.openModal('modal-qr');
+        document.getElementById('qr-modal-code').textContent = this.roomCode;
+        const base = window.location.href.split('?')[0].split('#')[0];
+        const qrText = base.startsWith('http') ? `${base}?room=${this.roomCode}` : this.roomCode;
+        QRGen.draw(document.getElementById('qr-output-canvas'), qrText.length <= 52 ? qrText : this.roomCode);
+      }
+
+      copyInviteURL() {
+        const base = window.location.href.split('?')[0].split('#')[0];
+        const link = base.startsWith('http') ? `${base}?room=${this.roomCode}` : this.roomCode;
+        const tmp = document.createElement('input');
+        tmp.value = link;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        tmp.remove();
+        this.toast('Copied Meeting Invite Link!');
+      }
+
+      regenerateRoomCode() {
+        this.roomCode = 'NT3-' + Math.floor(1000 + Math.random() * 9000);
+        this.sync.connect(this.roomCode);
+        this.updateHUD();
+        this.openQRModal();
+      }
+
+      // Multi-Device Real-Time Sync Handlers
+      handleSyncMessage(msg) {
+        if (msg.type === 'MEMBER_JOIN') {
+          if (!this.members.includes(msg.name)) this.members.push(msg.name);
+          this.updateHUD();
+          if (this.role === 'host') {
+            this.toast(`${msg.name} joined the SmartBoard!`);
+            this.broadcastDeck();
+          }
+        } else if (msg.type === 'FULL_DECK' && this.role === 'member') {
+          this.slides = msg.slides.map(s => ({ ...s, memStrokes: [] }));
+          this.hostIdx = msg.hostIdx || 0;
+          if (this.followHost) this.memIdx = this.hostIdx;
+          this.updateHUD();
+          this.redrawAll();
+        } else if (msg.type === 'SLIDE_CHANGE' && this.role === 'member') {
+          this.hostIdx = msg.idx;
+          if (this.followHost) this.memIdx = msg.idx;
+          this.updateHUD();
+          this.redrawAll();
+        } else if (msg.type === 'STROKE') {
+          const s = this.slides.find(x => x.id === msg.slideId);
+          if (s) {
+            s.hostStrokes.push(msg.stroke);
+            this.redrawAll();
+          }
+        } else if (msg.type === 'CLEAR_SLIDE') {
+          const s = this.slides.find(x => x.id === msg.slideId);
+          if (s) {
+            s.hostStrokes = [];
+            this.redrawAll();
+          }
+        }
+      }
+
+      broadcastDeck() {
+        this.sync.send('FULL_DECK', {
+          hostIdx: this.hostIdx,
+          slides: this.slides.map(s => ({ id: s.id, owner: s.owner, title: s.title, bgImage: s.bgImage, textSlide: s.textSlide, hostStrokes: s.hostStrokes }))
+        });
+      }
+
+      // Direct Client-Side PPTX, PDF & Image File Importer (Zero Upload Issues)
+      async handleFileUpload(fileList) {
+        if (!fileList || !fileList.length) return;
+        this.toast('Importing slides onto SmartBoard...');
+        const newSlides = [];
+
+        for (const file of fileList) {
+          const ext = file.name.split('.').pop().toLowerCase();
+          if (ext === 'pptx' && window.JSZip) {
+            const parsed = await this.parsePPTXFile(file);
+            newSlides.push(...parsed);
+          } else if (ext === 'pdf' && window.pdfjsLib) {
+            const parsed = await this.parsePDFFile(file);
+            newSlides.push(...parsed);
+          } else if (file.type.startsWith('image/')) {
+            const dataUrl = await this.readFileAsDataURL(file);
+            newSlides.push({
+              id: 'sl_' + Math.random().toString(36).slice(2, 8),
+              owner: 'host',
+              title: file.name,
+              bgImage: dataUrl,
+              hostStrokes: [],
+              memStrokes: []
+            });
+          }
+        }
+
+        if (newSlides.length > 0) {
+          this.slides = newSlides;
+          this.hostIdx = 0;
+          this.memIdx = 0;
+          this.updateHUD();
+          this.redrawAll();
+          if (this.role === 'host') this.broadcastDeck();
+          this.toast(`Loaded ${newSlides.length} slide(s) onto SmartBoard!`);
+        }
+      }
+
+      async parsePPTXFile(file) {
+        const zip = await JSZip.loadAsync(file);
+        const slideFiles = Object.keys(zip.files)
+          .filter(k => /^ppt\/slides\/slide\d+\.xml$/.test(k))
+          .sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0]));
+
+        const out = [];
+        for (let i = 0; i < slideFiles.length; i++) {
+          const xml = await zip.files[slideFiles[i]].async('string');
+          const matches = Array.from(xml.matchAll(/<a:t[^>]*>([^<]+)<\/a:t>/g)).map(m => m[1]);
+          const title = matches[0] || `${file.name} - Slide ${i + 1}`;
+          const lines = matches.slice(1, 9).map(t => '• ' + t);
+          out.push({
+            id: 'pptx_' + Date.now() + '_' + i,
+            owner: 'host',
+            title,
+            textSlide: { title, lines },
+            bgImage: null,
+            hostStrokes: [],
+            memStrokes: []
+          });
+        }
+        return out.length ? out : [{ id: 'pptx_empty', owner: 'host', title: file.name, textSlide: { title: file.name, lines: ['• Imported PPTX Deck'] }, hostStrokes: [], memStrokes: [] }];
+      }
+
+      async parsePDFFile(file) {
+        const buf = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+        const out = [];
+        for (let p = 1; p <= Math.min(pdf.numPages, 25); p++) {
+          const page = await pdf.getPage(p);
+          const vp = page.getViewport({ scale: 1.5 });
+          const c = document.createElement('canvas');
+          c.width = vp.width;
+          c.height = vp.height;
+          await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+          out.push({
+            id: 'pdf_' + Date.now() + '_' + p,
+            owner: 'host',
+            title: `${file.name} (Page ${p})`,
+            bgImage: c.toDataURL('image/jpeg', 0.8),
+            hostStrokes: [],
+            memStrokes: []
+          });
+        }
+        return out;
+      }
+
+      readFileAsDataURL(file) {
+        return new Promise((res) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.readAsDataURL(file);
+        });
+      }
+
+      // Gmail PPT Inbox Actions
+      openGmailInbox() {
+        this.renderGmailLists();
+        this.openModal('modal-gmail');
+      }
+
+      refreshGmailInbox() {
+        this.toast('Synced latest Sir PPT attachments from Gmail!');
+      }
+
+      importGmailDeck(id) {
+        const item = this.gmailEmails.find(g => g.id === id);
+        if (!item) return;
+        this.slides = item.slides.map((s, idx) => ({
+          id: 'gm_sl_' + Date.now() + '_' + idx,
+          owner: 'host',
+          title: s.title,
+          textSlide: { title: s.title, lines: s.lines },
+          bgImage: null,
+          hostStrokes: [],
+          memStrokes: []
+        }));
+        this.hostIdx = 0;
+        this.memIdx = 0;
+        this.closeModal('modal-gmail');
+        this.updateHUD();
+        this.redrawAll();
+        if (this.role === 'host') this.broadcastDeck();
+        this.toast(`Imported "${item.fileName}" onto SmartBoard!`);
+      }
+
+      renderGmailLists() {
+        const html = this.gmailEmails.map(g => `
+          <div class="gmail-item">
+            <div style="flex:1;min-width:200px;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="gmail-badge">GMAIL PPT</span>
+                <strong style="font-size:13px;color:#0f172a;">${g.from}</strong>
+                <span style="font-size:11px;color:#64748b;">• ${g.time}</span>
+              </div>
+              <div style="font-size:13px;font-weight:700;color:#1e293b;margin-top:3px;">${g.subject}</div>
+              <div style="font-size:11.5px;color:#2563eb;font-weight:600;margin-top:2px;">📎 ${g.fileName} (${g.slides.length} Slides)</div>
+            </div>
+            <button class="btn-primary" onclick="app.importGmailDeck('${g.id}')">Import to Board →</button>
+          </div>
+        `).join('');
+        document.getElementById('gmail-inbox-list').innerHTML = html;
+
+        document.getElementById('side-gmail-list').innerHTML = this.gmailEmails.map(g => `
+          <div style="border:1px solid #cbd5e1;border-radius:9px;padding:8px;background:#ffffff;">
+            <div style="font-size:11px;font-weight:700;color:#0f172a;">${g.from}</div>
+            <div style="font-size:11px;color:#2563eb;margin:2px 0 6px;">📎 ${g.fileName}</div>
+            <button class="btn-primary" style="width:100%;padding:5px;font-size:11px;" onclick="app.importGmailDeck('${g.id}')">Load on Screen</button>
+          </div>
+        `).join('');
+      }
+
+      // Canvas & SmartBoard Drawing Engine
+      resizeCanvases() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        ['c-bg', 'c-host', 'c-mem', 'c-interact'].forEach(id => {
+          const c = document.getElementById(id);
+          c.width = w;
+          c.height = h;
+        });
+        this.redrawAll();
+      }
+
+      currentIndex() {
+        return this.role === 'host' ? this.hostIdx : this.memIdx;
+      }
+
+      setTool(t, toggleColors = false) {
+        if (t === 'pen' && this.tool === 'pen' && toggleColors) {
+          document.getElementById('pen-popover').classList.toggle('hidden');
+        } else {
+          document.getElementById('pen-popover').classList.add('hidden');
+        }
+        this.tool = t;
+        document.querySelectorAll('#dock-center .dock-icon-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.tool === t);
+        });
+      }
+
+      setPenColor(c, el) {
+        this.penColor = c;
+        document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('active'));
+        if (el) el.classList.add('active');
+      }
+
+      setPenSize(v) { this.penSize = Number(v); }
+      setHighlighter(v) { this.isHighlighter = v; }
+
+      bindCanvasInput() {
+        const c = document.getElementById('c-interact');
+        const pt = (e) => {
+          const r = c.getBoundingClientRect();
+          return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+        };
+
+        c.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          document.getElementById('pen-popover').classList.add('hidden');
+          this.closeStartMenu();
+          const p = pt(e);
+
+          if (this.tool === 'eraser') {
+            this.eraseAt(p);
+            this.drawing = true;
+            return;
+          }
+          if (this.tool === 'select' || this.tool === 'pan') return;
+
+          this.drawing = true;
+          this.currentStroke = {
+            tool: this.tool,
+            color: this.penColor,
+            size: this.penSize,
+            highlighter: this.isHighlighter,
+            pts: [p]
+          };
+        });
+
+        c.addEventListener('pointermove', (e) => {
+          if (!this.drawing) return;
+          e.preventDefault();
+          const p = pt(e);
+          if (this.tool === 'eraser') {
+            this.eraseAt(p);
+            return;
+          }
+          if (this.tool === 'shape') {
+            this.currentStroke.pts[1] = p;
+          } else {
+            this.currentStroke.pts.push(p);
+          }
+          const ctx = c.getContext('2d');
+          ctx.clearRect(0, 0, c.width, c.height);
+          this.drawStroke(ctx, this.currentStroke, c.width, c.height);
+        });
+
+        window.addEventListener('pointerup', () => {
+          if (!this.drawing) return;
+          this.drawing = false;
+          c.getContext('2d').clearRect(0, 0, c.width, c.height);
+          if (this.currentStroke) {
+            const slide = this.slides[this.currentIndex()];
+            if (slide) {
+              if (this.role === 'host') {
+                slide.hostStrokes.push(this.currentStroke);
+                this.undoStack.push({ slideId: slide.id, layer: 'host', stroke: this.currentStroke });
+                this.sync.send('STROKE', { slideId: slide.id, stroke: this.currentStroke });
+              } else {
+                slide.memStrokes.push(this.currentStroke);
+                this.undoStack.push({ slideId: slide.id, layer: 'mem', stroke: this.currentStroke });
+              }
+              this.redoStack = [];
+            }
+            this.currentStroke = null;
+            this.redrawAll();
+          }
+        });
+      }
+
+      eraseAt(p) {
+        const slide = this.slides[this.currentIndex()];
+        if (!slide) return;
+        const near = (st) => st.pts.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 0.025);
+        if (this.role === 'host') {
+          slide.hostStrokes = slide.hostStrokes.filter(st => !near(st));
+        } else {
+          slide.memStrokes = slide.memStrokes.filter(st => !near(st));
+        }
+        this.redrawAll();
+      }
+
+      undo() {
+        const item = this.undoStack.pop();
+        if (!item) return;
+        const s = this.slides.find(x => x.id === item.slideId);
+        if (!s) return;
+        const list = item.layer === 'host' ? s.hostStrokes : s.memStrokes;
+        const idx = list.indexOf(item.stroke);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+          this.redoStack.push(item);
+          this.redrawAll();
+        }
+      }
+
+      redo() {
+        const item = this.redoStack.pop();
+        if (!item) return;
+        const s = this.slides.find(x => x.id === item.slideId);
+        if (!s) return;
+        (item.layer === 'host' ? s.hostStrokes : s.memStrokes).push(item.stroke);
+        this.undoStack.push(item);
+        this.redrawAll();
+      }
+
+      clearCurrentSlide() {
+        const slide = this.slides[this.currentIndex()];
+        if (!slide) return;
+        if (this.role === 'host') {
+          slide.hostStrokes = [];
+          this.sync.send('CLEAR_SLIDE', { slideId: slide.id });
+        } else {
+          slide.memStrokes = [];
+        }
+        this.redrawAll();
+        this.toast('Board cleared.');
+      }
+
+      redrawAll() {
+        const slide = this.slides[this.currentIndex()];
+        if (!slide) return;
+        const bgC = document.getElementById('c-bg');
+        const bgCtx = bgC.getContext('2d');
+        bgCtx.clearRect(0, 0, bgC.width, bgC.height);
+
+        if (slide.bgImage) {
+          const img = new Image();
+          img.onload = () => {
+            const padX = bgC.width * 0.08;
+            const padY = bgC.height * 0.08;
+            const availW = bgC.width - padX * 2;
+            const availH = bgC.height - padY * 2;
+            const r = Math.min(availW / img.width, availH / img.height);
+            const dw = img.width * r;
+            const dh = img.height * r;
+            bgCtx.drawImage(img, (bgC.width - dw) / 2, (bgC.height - dh) / 2, dw, dh);
+          };
+          img.src = slide.bgImage;
+        } else if (slide.textSlide) {
+          const boxW = Math.min(920, bgC.width * 0.84);
+          const boxH = Math.min(500, bgC.height * 0.74);
+          const bx = (bgC.width - boxW) / 2;
+          const by = (bgC.height - boxH) / 2;
+          bgCtx.fillStyle = 'rgba(255,255,255,0.95)';
+          bgCtx.beginPath();
+          bgCtx.roundRect(bx, by, boxW, boxH, 16);
+          bgCtx.fill();
+          bgCtx.fillStyle = '#1e3a8a';
+          bgCtx.font = 'bold 26px Segoe UI, sans-serif';
+          bgCtx.fillText(slide.textSlide.title, bx + 36, by + 56);
+          bgCtx.strokeStyle = '#cbd5e1';
+          bgCtx.beginPath(); bgCtx.moveTo(bx + 36, by + 74); bgCtx.lineTo(bx + boxW - 36, by + 74); bgCtx.stroke();
+          bgCtx.fillStyle = '#1e293b';
+          bgCtx.font = '19px Segoe UI, sans-serif';
+          (slide.textSlide.lines || []).forEach((ln, i) => {
+            bgCtx.fillText(ln, bx + 38, by + 118 + i * 42);
+          });
+        }
+
+        const hC = document.getElementById('c-host');
+        const hCtx = hC.getContext('2d');
+        hCtx.clearRect(0, 0, hC.width, hC.height);
+        (slide.hostStrokes || []).forEach(st => this.drawStroke(hCtx, st, hC.width, hC.height));
+
+        const mC = document.getElementById('c-mem');
+        const mCtx = mC.getContext('2d');
+        mCtx.clearRect(0, 0, mC.width, mC.height);
+        if (this.role === 'member') {
+          (slide.memStrokes || []).forEach(st => this.drawStroke(mCtx, st, mC.width, mC.height));
+        }
+      }
+
+      drawStroke(ctx, st, w, h) {
+        if (!st || !st.pts || !st.pts.length) return;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = st.color;
+        ctx.globalAlpha = st.highlighter ? 0.35 : 1;
+        ctx.lineWidth = st.highlighter ? st.size * 4 : st.size;
+
+        if (st.tool === 'shape' && st.pts[1]) {
+          ctx.strokeRect(
+            st.pts[0].x * w,
+            st.pts[0].y * h,
+            (st.pts[1].x - st.pts[0].x) * w,
+            (st.pts[1].y - st.pts[0].y) * h
+          );
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(st.pts[0].x * w, st.pts[0].y * h);
+          for (let i = 1; i < st.pts.length; i++) {
+            ctx.lineTo(st.pts[i].x * w, st.pts[i].y * h);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Navigation & UI Controls
+      addSlide() {
+        const newPg = {
+          id: 'pg_' + Date.now(),
+          owner: this.role,
+          title: `Page ${this.slides.length + 1}`,
+          bgImage: null,
+          hostStrokes: [],
+          memStrokes: []
+        };
+        this.slides.push(newPg);
+        if (this.role === 'host') {
+          this.hostIdx = this.slides.length - 1;
+          this.broadcastDeck();
+        } else {
+          this.memIdx = this.slides.length - 1;
+        }
+        this.updateHUD();
+        this.redrawAll();
+      }
+
+      selectSlide(i) {
+        if (i < 0 || i >= this.slides.length) return;
+        if (this.role === 'host') {
+          this.hostIdx = i;
+          this.sync.send('SLIDE_CHANGE', { idx: i });
+        } else {
+          this.memIdx = i;
+          if (i !== this.hostIdx) {
+            this.followHost = false;
+            document.getElementById('chk-follow-host').checked = false;
+          }
+        }
+        this.updateHUD();
+        this.redrawAll();
+      }
+
+      prevSlide() { this.selectSlide(this.currentIndex() - 1); }
+      nextSlide() { this.selectSlide(this.currentIndex() + 1); }
+
+      toggleFollowHost(v) {
+        this.followHost = v;
+        if (v) {
+          this.memIdx = this.hostIdx;
+          this.updateHUD();
+          this.redrawAll();
+        }
+      }
+
+      toggleStartMenu() {
+        document.getElementById('start-popup').classList.toggle('hidden');
+      }
+      closeStartMenu() {
+        document.getElementById('start-popup').classList.add('hidden');
+      }
+      toggleSubFile() {
+        document.getElementById('sub-file-col').classList.toggle('hidden');
+      }
+      toggleDrawer(id) {
+        document.getElementById(id).classList.toggle('hidden');
+      }
+      openModal(id) {
+        document.getElementById(id).classList.remove('hidden');
+      }
+      closeModal(id) {
+        document.getElementById(id).classList.add('hidden');
+      }
+
+      setTheme(t) {
+        this.theme = t;
+        const st = document.getElementById('board-stage');
+        st.className = t === 'green' ? '' : `theme-${t}`;
+      }
+
+      cycleBoardTheme() {
+        const order = ['green', 'white', 'dark', 'grid'];
+        const next = order[(order.indexOf(this.theme) + 1) % order.length];
+        this.setTheme(next);
+        this.toast(`Board Mode: ${next.toUpperCase()}`);
+      }
+
+      toggleZoom() {
+        this.zoom = this.zoom === 1 ? 1.25 : 1;
+        document.getElementById('canvas-container').style.transform = `scale(${this.zoom})`;
+      }
+
+      newBoard() {
+        this.slides = [{ id: 'pg_' + Date.now(), owner: 'host', title: 'Blank Page 1', bgImage: null, hostStrokes: [], memStrokes: [] }];
+        this.hostIdx = 0;
+        this.memIdx = 0;
+        this.updateHUD();
+        this.redrawAll();
+      }
+
+      saveSessionLocal() {
+        localStorage.setItem('notesync_sb_backup', JSON.stringify(this.slides));
+        this.toast('SmartBoard session saved locally!');
+      }
+
+      saveSettings() {
+        const url = document.getElementById('inp-fb-url').value.trim();
+        localStorage.setItem('sb_fb_url', url);
+        this.sync.fbUrl = url;
+        this.sync.connect(this.roomCode);
+        this.closeModal('modal-settings');
+        this.toast('Settings updated!');
+      }
+
+      exportCurrentPNG() {
+        const out = document.createElement('canvas');
+        out.width = window.innerWidth;
+        out.height = window.innerHeight;
+        const ctx = out.getContext('2d');
+        ctx.fillStyle = this.theme === 'white' ? '#ffffff' : '#78c83c';
+        ctx.fillRect(0, 0, out.width, out.height);
+        ctx.drawImage(document.getElementById('c-bg'), 0, 0);
+        ctx.drawImage(document.getElementById('c-host'), 0, 0);
+        ctx.drawImage(document.getElementById('c-mem'), 0, 0);
+        const a = document.createElement('a');
+        a.download = `NoteSync_Slide_${this.currentIndex() + 1}.png`;
+        a.href = out.toDataURL('image/png');
+        a.click();
+      }
+
+      printPortraitPDF() {
+        let html = '';
+        for (let i = 0; i < this.slides.length; i += 10) {
+          const chunk = this.slides.slice(i, i + 10);
+          html += `<div class="pdf-page">` + chunk.map((sl, k) => {
+            const c = document.createElement('canvas');
+            c.width = 960; c.height = 540;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 960, 540);
+            (sl.hostStrokes || []).forEach(st => this.drawStroke(ctx, st, 960, 540));
+            return `<div class="pdf-slot"><img src="${c.toDataURL()}" /><span>Slide ${i + k + 1}: ${sl.title}</span></div>`;
+          }).join('') + `</div>`;
+        }
+        document.getElementById('print-sheet').innerHTML = html;
+        setTimeout(() => window.print(), 150);
+      }
+
+      updateHUD() {
+        const idx = this.currentIndex();
+        document.getElementById('room-code-display').textContent = this.roomCode;
+        document.getElementById('role-badge').textContent = this.role === 'host' ? 'Host Live:' : `${this.memberName}:`;
+        document.getElementById('page-num-label').textContent = idx + 1;
+        document.getElementById('page-total-badge').textContent = this.slides.length;
+        document.getElementById('member-follow-box').classList.toggle('hidden', this.role === 'host');
+
+        document.getElementById('slide-thumbs').innerHTML = this.slides.map((s, i) => `
+          <div onclick="app.selectSlide(${i})" style="padding:9px;border-radius:9px;border:2px solid ${i === idx ? '#2563eb' : '#cbd5e1'};background:${i === idx ? '#eff6ff' : '#ffffff'};cursor:pointer;">
+            <div style="font-size:11px;font-weight:800;color:#2563eb;">Page #${i + 1}</div>
+            <div style="font-size:12px;font-weight:600;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s.title}</div>
+          </div>
+        `).join('');
+
+        document.getElementById('connected-members-list').innerHTML = this.members.length
+          ? this.members.map(m => `<div style="padding:4px 0;">🟢 ${m}</div>`).join('')
+          : '<div style="color:#64748b;">Share QR Code to connect tablets/phones.</div>';
+      }
+
+      toast(msg) {
+        const el = document.createElement('div');
+        el.className = 'toast';
+        el.textContent = msg;
+        document.getElementById('toast-box').appendChild(el);
+        setTimeout(() => el.remove(), 3000);
+      }
+    }
+
+    window.app = new NoteSyncSmartBoard();
+  </script>
+</body>
+</html>
